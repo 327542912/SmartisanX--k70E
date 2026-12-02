@@ -9,6 +9,12 @@ A non-root, Smartisan-inspired Android launcher and UI experience for Xiaomi Red
 - Standalone home-screen launcher with app drawer and live app search
 - Smartisan-inspired red/white visual language, typography, cards and spacing
 - Launch installed apps and set this app as the default Home app
+- Multi-page app grid, live app search, drag-to-reorder and app folders
+- Dock with up to five pinned apps and configurable ordering
+- Folder naming, member ordering, launch and dissolve controls
+- Big Bang text splitting, per-item copy and Android PROCESS_TEXT entry point
+- Flash Capsule local notes with idea / todo / reminder categories and filtering
+- Scheduled capsule notifications using Android alarms and notification permission (inexact delivery may be delayed by Android battery policies)
 - Local preferences for appearance and grid density
 - GitHub Actions workflow to build a debug APK automatically
 
@@ -43,4 +49,4 @@ GitHub Actions builds the APK on pushes to `main` and manual workflow dispatches
 
 ## Project status
 
-Initial installable launcher implementation. A successful CI build proves compilation only; gesture behavior, icon rendering and HyperOS default-launcher behavior must still be checked on the actual device.
+Feature-rich non-root launcher build. A successful CI build proves compilation only; notification permission, alarm delivery under HyperOS battery management, gesture behavior, icon rendering and default-launcher behavior must still be checked on the actual device.
