@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -69,6 +70,8 @@ private fun SmartisanLauncher(initialText: String = "") {
     var activeTool by remember { mutableStateOf(if (initialText.isNotBlank()) "bigbang" else "") }
     var bigBangText by remember { mutableStateOf(initialText) }
     var capsuleDraft by remember { mutableStateOf("") }
+    var capsuleCategory by remember { mutableStateOf("灵感") }
+    var capsuleFilter by remember { mutableStateOf("全部") }
     var capsuleItems by remember { mutableStateOf(prefs.getString("capsules", "").orEmpty().split("\u001F").filter { it.isNotBlank() }) }
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
@@ -188,27 +191,42 @@ private fun SmartisanLauncher(initialText: String = "") {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("随手记下灵感、待办和提醒事项。内容保存在本机。", color = secondaryText, fontSize = 14.sp)
                         OutlinedTextField(value = capsuleDraft, onValueChange = { capsuleDraft = it }, modifier = Modifier.fillMaxWidth(), label = { Text("此刻想到什么？") }, placeholder = { Text("写下一个念头或待办…") })
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("灵感", "待办", "提醒").forEach { category -> FilterChip(selected = capsuleCategory == category, onClick = { capsuleCategory = category }, label = { Text(category) }) }
+                        }
                         Button(onClick = {
                             val item = capsuleDraft.trim()
                             if (item.isNotEmpty()) {
-                                capsuleItems = listOf(item) + capsuleItems
+                                capsuleItems = listOf(capsuleCategory + "\u001e" + item) + capsuleItems
                                 prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
                                 capsuleDraft = ""
                             }
                         }, enabled = capsuleDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("收进胶囊") }
-                        Text("我的胶囊 · ${capsuleItems.size}", color = primaryText, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("我的胶囊 · ${capsuleItems.size}", color = primaryText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            listOf("全部", "灵感", "待办", "提醒").forEach { category -> TextButton(onClick = { capsuleFilter = category }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text(category, color = if (capsuleFilter == category) SmartisanRed else secondaryText, fontSize = 11.sp) } }
+                        }
+                        val visibleCapsules = capsuleItems.withIndex().filter { capsuleFilter == "全部" || it.value.substringBefore("\u001e", "灵感") == capsuleFilter }
                         if (capsuleItems.isEmpty()) {
                             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("还没有记录，先收下一条灵感吧。", color = secondaryText) }
                         } else {
                             androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(capsuleItems) { item ->
+                                itemsIndexed(visibleCapsules, key = { _, indexed -> indexed.index }) { _, indexed ->
+                                    val itemIndex = indexed.index
+                                    val stored = indexed.value
+                                    val category = stored.substringBefore("\u001e", "灵感")
+                                    val body = if (stored.contains("\u001e")) stored.substringAfter("\u001e") else stored
                                     Card(colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth()) {
-                                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(item, color = primaryText, modifier = Modifier.weight(1f))
-                                            TextButton(onClick = {
-                                                capsuleItems = capsuleItems - item
-                                                prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
-                                            }) { Text("删除") }
+                                        Column(Modifier.padding(12.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(category, color = SmartisanRed, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                                TextButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("SmartisanX", body)) }) { Text("复制") }
+                                                TextButton(onClick = {
+                                                    capsuleItems = capsuleItems.toMutableList().also { it.removeAt(itemIndex) }
+                                                    prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
+                                                }) { Text("删除") }
+                                            }
+                                            Text(body, color = primaryText)
                                         }
                                     }
                                 }
