@@ -96,6 +96,7 @@ private fun SmartisanLauncher(initialText: String = "") {
     var pinned by remember {
         mutableStateOf(prefs.getStringSet("dock", emptySet())?.toSet().orEmpty())
     }
+    var dockOrder by remember { mutableStateOf(prefs.getString("dockOrder", "").orEmpty().split("|").filter { it.isNotBlank() }) }
     val discoveredApps = remember(refreshKey) { loadLaunchableApps(context.packageManager) }
     val apps = remember(discoveredApps, appOrder) { val byPackage = discoveredApps.associateBy { it.packageName }; appOrder.mapNotNull { byPackage[it] } + discoveredApps.filter { it.packageName !in appOrder } }
     val filtered = remember(apps, query) {
@@ -104,15 +105,28 @@ private fun SmartisanLauncher(initialText: String = "") {
     val pages = maxOf(1, (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE)
     val pager = rememberPagerState(pageCount = { pages })
     val scope = rememberCoroutineScope()
-    val dockApps = apps.filter { pinned.contains(it.packageName) }.take(5)
+    val dockApps = (dockOrder.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg && pinned.contains(pkg) } } + apps.filter { pinned.contains(it.packageName) && it.packageName !in dockOrder }).distinctBy { it.packageName }.take(5)
     val bg = if (dark) Color(0xFF171717) else Color(0xFFF3F1EF)
     val panel = if (dark) Color(0xFF292725) else Color.White
     val primaryText = if (dark) Color(0xFFF5F2EF) else Color(0xFF24211F)
     val secondaryText = if (dark) Color(0xFFAAA39E) else Color(0xFF827B75)
 
     fun togglePin(app: LaunchableApp) {
-        pinned = if (pinned.contains(app.packageName)) pinned - app.packageName else (pinned + app.packageName).toList().takeLast(5).toSet()
-        prefs.edit().putStringSet("dock", pinned).apply()
+        val adding = !pinned.contains(app.packageName)
+        pinned = if (adding) (pinned + app.packageName).toList().takeLast(5).toSet() else pinned - app.packageName
+        dockOrder = if (adding) (dockOrder.filter { it != app.packageName } + app.packageName).takeLast(5) else dockOrder.filterNot { it == app.packageName }
+        prefs.edit().putStringSet("dock", pinned).putString("dockOrder", dockOrder.joinToString("|")).apply()
+    }
+    fun moveDockItem(packageName: String, delta: Int) {
+        val ordered = (dockApps.map { it.packageName }.toMutableList())
+        val from = ordered.indexOf(packageName)
+        val to = from + delta
+        if (from >= 0 && to in ordered.indices) {
+            val item = ordered.removeAt(from)
+            ordered.add(to, item)
+            dockOrder = ordered
+            prefs.edit().putString("dockOrder", dockOrder.joinToString("|")).apply()
+        }
     }
     fun launch(app: LaunchableApp) { context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) } }
     fun storeCapsule(item: String) {
@@ -285,7 +299,14 @@ private fun SmartisanLauncher(initialText: String = "") {
                                 }
                             }
                             Text("Dock 栏固定应用（最多 5 个）", color = primaryText, fontWeight = FontWeight.Medium)
-                            Text(if (dockApps.isEmpty()) "在桌面长按应用图标，可固定到 Dock" else dockApps.joinToString(" · ") { it.label }, color = secondaryText, fontSize = 13.sp)
+                            if (dockApps.isEmpty()) Text("在桌面长按应用图标，可固定到 Dock", color = secondaryText, fontSize = 13.sp)
+                            dockApps.forEachIndexed { index, app ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(app.label, color = primaryText, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { moveDockItem(app.packageName, -1) }, enabled = index > 0) { Text("上移") }
+                                    TextButton(onClick = { moveDockItem(app.packageName, 1) }, enabled = index < dockApps.lastIndex) { Text("下移") }
+                                }
+                            }
                             Text("左右滑动切换桌面分页；长按图标可固定或取消固定。", color = secondaryText, fontSize = 13.sp)
                             Text("将 SmartisanX 设为系统默认主屏幕即可使用。", color = secondaryText, fontSize = 13.sp)
                         }
@@ -400,7 +421,19 @@ private fun SmartisanLauncher(initialText: String = "") {
                 AlertDialog(
                     onDismissRequest = { openedFolder = null },
                     title = { OutlinedTextField(value = folderNameDraft, onValueChange = { folderNameDraft = it }, singleLine = true, label = { Text("文件夹名称") }) },
-                    text = { Column { members.forEach { member -> TextButton(onClick = { openedFolder = null; launch(member) }) { Text(member.label) } } } },
+                    text = { Column { members.forEachIndexed { index, member ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { openedFolder = null; launch(member) }, modifier = Modifier.weight(1f)) { Text(member.label) }
+                            TextButton(onClick = {
+                                val ordered = folderGroups[folderId].orEmpty().toMutableList()
+                                if (index > 0) { val item = ordered.removeAt(index); ordered.add(index - 1, item); saveFolders(folderGroups + (folderId to ordered)) }
+                            }, enabled = index > 0) { Text("↑") }
+                            TextButton(onClick = {
+                                val ordered = folderGroups[folderId].orEmpty().toMutableList()
+                                if (index < ordered.lastIndex) { val item = ordered.removeAt(index); ordered.add(index + 1, item); saveFolders(folderGroups + (folderId to ordered)) }
+                            }, enabled = index < members.lastIndex) { Text("↓") }
+                        }
+                    } } },
                     confirmButton = { Row { TextButton(onClick = { saveFolderNames(folderNames + (folderId to folderNameDraft.trim().ifBlank { "文件夹" })); openedFolder = null }) { Text("保存名称") }; TextButton(onClick = { saveFolders(folderGroups - folderId); saveFolderNames(folderNames - folderId); openedFolder = null }) { Text("解散") } } },
                     dismissButton = { TextButton(onClick = { openedFolder = null }) { Text("关闭") } }
                 )
