@@ -6,13 +6,15 @@ import android.os.Bundle
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -24,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -31,10 +34,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
 
 private val SmartisanRed = Color(0xFFC62828)
+private const val PAGE_SIZE = 20
 
 data class LaunchableApp(val label: String, val packageName: String, val className: String)
 
@@ -45,6 +48,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmartisanLauncher() {
     val context = LocalContext.current
@@ -54,23 +58,40 @@ private fun SmartisanLauncher() {
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
     var columns by remember { mutableIntStateOf(prefs.getInt("columns", 4).coerceIn(3, 5)) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    var pinned by remember {
+        mutableStateOf(prefs.getStringSet("dock", emptySet())?.toSet().orEmpty())
+    }
     val apps = remember(refreshKey) { loadLaunchableApps(context.packageManager) }
     val filtered = remember(apps, query) {
         if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
-    val bg = if (dark) Color(0xFF171717) else Color(0xFFF4F4F4)
-    val panel = if (dark) Color(0xFF252525) else Color.White
-    val primaryText = if (dark) Color(0xFFF4F4F4) else Color(0xFF222222)
-    val secondaryText = if (dark) Color(0xFFAAAAAA) else Color(0xFF777777)
+    val pages = maxOf(1, (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE)
+    val pager = rememberPagerState(pageCount = { pages })
+    val scope = rememberCoroutineScope()
+    val dockApps = apps.filter { pinned.contains(it.packageName) }.take(5)
+    val bg = if (dark) Color(0xFF171717) else Color(0xFFF3F1EF)
+    val panel = if (dark) Color(0xFF292725) else Color.White
+    val primaryText = if (dark) Color(0xFFF5F2EF) else Color(0xFF24211F)
+    val secondaryText = if (dark) Color(0xFFAAA39E) else Color(0xFF827B75)
+
+    fun togglePin(app: LaunchableApp) {
+        pinned = if (pinned.contains(app.packageName)) pinned - app.packageName else (pinned + app.packageName).toList().takeLast(5).toSet()
+        prefs.edit().putStringSet("dock", pinned).apply()
+    }
+    fun launch(app: LaunchableApp) {
+        context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) }
+    }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFEF5350)) else lightColorScheme(primary = SmartisanRed)) {
-        Surface(modifier = Modifier.fillMaxSize(), color = bg) {
-            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
+        Surface(Modifier.fillMaxSize(), color = bg) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp),
+                    Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f)) {
                         Text("SMARTISAN", color = SmartisanRed, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
                         Text(if (showSettings) "偏好设置" else "桌面", color = primaryText, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     }
@@ -81,7 +102,7 @@ private fun SmartisanLauncher() {
                 if (showSettings) {
                     Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("外观", color = primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("桌面外观", color = primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.weight(1f)) {
                                     Text("深色模式", color = primaryText, fontWeight = FontWeight.Medium)
@@ -92,7 +113,7 @@ private fun SmartisanLauncher() {
                                     prefs.edit().putBoolean("dark", it).apply()
                                 })
                             }
-                            Text("图标列数", color = primaryText, fontWeight = FontWeight.Medium)
+                            Text("桌面图标列数", color = primaryText, fontWeight = FontWeight.Medium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(3, 4, 5).forEach { n ->
                                     FilterChip(selected = columns == n, onClick = {
@@ -101,12 +122,15 @@ private fun SmartisanLauncher() {
                                     }, label = { Text("${n} 列") })
                                 }
                             }
-                            Text("提示：返回桌面设置中将 SmartisanX 设为默认主屏幕，即可作为启动器使用。", color = secondaryText, fontSize = 13.sp)
+                            Text("Dock 栏固定应用（最多 5 个）", color = primaryText, fontWeight = FontWeight.Medium)
+                            Text(if (dockApps.isEmpty()) "在桌面长按应用图标，可固定到 Dock" else dockApps.joinToString(" · ") { it.label }, color = secondaryText, fontSize = 13.sp)
+                            Text("左右滑动切换桌面分页；长按图标可固定或取消固定。", color = secondaryText, fontSize = 13.sp)
+                            Text("将 SmartisanX 设为系统默认主屏幕即可使用。", color = secondaryText, fontSize = 13.sp)
                         }
                     }
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(panel).padding(horizontal = 14.dp, vertical = 13.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(panel).padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.Search, null, tint = secondaryText)
@@ -122,71 +146,143 @@ private fun SmartisanLauncher() {
                                 inner()
                             }
                         )
-                        if (query.isNotEmpty()) Text("清除", color = SmartisanRed, modifier = Modifier.clickable { query = "" })
+                        if (query.isNotEmpty()) Text("清除", color = SmartisanRed, modifier = Modifier.combinedClickable(onClick = { query = "" }, onLongClick = {}))
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("全部应用", color = primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+
+                    Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (query.isBlank()) "应用" else "搜索结果", color = primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text("${filtered.size} 个应用", color = secondaryText, fontSize = 12.sp)
                     }
+
                     if (filtered.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text("没有找到应用", color = secondaryText)
                         }
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(columns),
+                        HorizontalPager(
+                            state = pager,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            items(filtered, key = { it.packageName + "/" + it.className }) { app ->
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            val intent = context.packageManager.getLaunchIntentForPackage(app.packageName)
-                                            if (intent != null) context.startActivity(intent)
-                                        }.padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Box(
-                                        modifier = Modifier.size(58.dp).clip(RoundedCornerShape(16.dp))
-                                            .background(if (dark) Color(0xFF383838) else Color.White),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AndroidView(
-                                            factory = { viewContext ->
-                                                ImageView(viewContext).apply {
-                                                    scaleType = ImageView.ScaleType.FIT_CENTER
-                                                    setPadding(5, 5, 5, 5)
-                                                }
-                                            },
-                                            update = { imageView ->
-                                                imageView.setImageDrawable(
-                                                    context.packageManager.getApplicationIcon(app.packageName)
-                                                )
-                                            },
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                    Spacer(Modifier.height(7.dp))
-                                    Text(app.label, color = primaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            beyondViewportPageCount = 1,
+                            key = { it }
+                        ) { page ->
+                            val pageApps = filtered.drop(page * PAGE_SIZE).take(PAGE_SIZE)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(pageApps, key = { it.packageName + "/" + it.className }) { app ->
+                                    AppTile(
+                                        app = app,
+                                        dark = dark,
+                                        pinned = pinned.contains(app.packageName),
+                                        primaryText = primaryText,
+                                        onLaunch = { launch(app) },
+                                        onTogglePin = { togglePin(app) }
+                                    )
                                 }
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Apps, null, tint = SmartisanRed, modifier = Modifier.size(17.dp))
+
+                    if (pages > 1) {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
+                            repeat(pages) { index ->
+                                Box(
+                                    Modifier.padding(horizontal = 3.dp).size(if (pager.currentPage == index) 7.dp else 5.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (pager.currentPage == index) SmartisanRed else secondaryText.copy(alpha = 0.45f))
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    if (dockApps.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(panel).padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            dockApps.forEach { app ->
+                                Column(
+                                    Modifier.weight(1f).combinedClickable(onClick = { launch(app) }, onLongClick = { togglePin(app) }),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    AppIcon(app, dark)
+                                    Text(app.label, color = primaryText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Apps, null, tint = SmartisanRed, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(7.dp))
                         Text("简洁 · 高效 · 有序", color = secondaryText, fontSize = 12.sp, letterSpacing = 1.sp)
                     }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppTile(
+    app: LaunchableApp,
+    dark: Boolean,
+    pinned: Boolean,
+    primaryText: Color,
+    onLaunch: () -> Unit,
+    onTogglePin: () -> Unit
+) {
+    var menu by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = onLaunch, onLongClick = { menu = true })
+            .padding(vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            AppIcon(app, dark)
+            if (pinned) {
+                Box(Modifier.padding(2.dp).size(8.dp).clip(RoundedCornerShape(50)).background(SmartisanRed))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(if (pinned) "从 Dock 取消固定" else "固定到 Dock") },
+                    onClick = { onTogglePin(); menu = false }
+                )
+                DropdownMenuItem(text = { Text("打开应用") }, onClick = { onLaunch(); menu = false })
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(app.label, color = primaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun AppIcon(app: LaunchableApp, dark: Boolean) {
+    val context = LocalContext.current
+    Box(
+        Modifier.size(56.dp).clip(RoundedCornerShape(15.dp))
+            .background(if (dark) Color(0xFF393633) else Color.White),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { viewContext -> ImageView(viewContext).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(5, 5, 5, 5)
+            } },
+            update = { imageView ->
+                imageView.setImageDrawable(context.packageManager.getApplicationIcon(app.packageName))
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
