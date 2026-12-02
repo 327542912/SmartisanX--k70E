@@ -3,6 +3,8 @@ package com.smartisanx.k70e
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.ActivityOptions
+import android.widget.Toast
 import android.os.Bundle
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
@@ -10,6 +12,13 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -65,10 +74,15 @@ private fun SmartisanLauncher() {
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
     var columns by remember { mutableIntStateOf(prefs.getInt("columns", 4).coerceIn(3, 5)) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    var appOrder by remember { mutableStateOf(prefs.getString("appOrder", "").orEmpty().split("|").filter { it.isNotBlank() }) }
+    var draggingPackage by remember { mutableStateOf<String?>(null) }
+    var dragDelta by remember { mutableStateOf(Offset.Zero) }
+    val tileBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var pinned by remember {
         mutableStateOf(prefs.getStringSet("dock", emptySet())?.toSet().orEmpty())
     }
-    val apps = remember(refreshKey) { loadLaunchableApps(context.packageManager) }
+    val discoveredApps = remember(refreshKey) { loadLaunchableApps(context.packageManager) }
+    val apps = remember(discoveredApps, appOrder) { val byPackage = discoveredApps.associateBy { it.packageName }; appOrder.mapNotNull { byPackage[it] } + discoveredApps.filter { it.packageName !in appOrder } }
     val filtered = remember(apps, query) {
         if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
@@ -85,8 +99,23 @@ private fun SmartisanLauncher() {
         pinned = if (pinned.contains(app.packageName)) pinned - app.packageName else (pinned + app.packageName).toList().takeLast(5).toSet()
         prefs.edit().putStringSet("dock", pinned).apply()
     }
-    fun launch(app: LaunchableApp) {
-        context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) }
+    fun launch(app: LaunchableApp) { context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) } }
+    fun saveOrder(value: List<String>) { appOrder = value; prefs.edit().putString("appOrder", value.joinToString("|")).apply() }
+    fun finishDrag(source: String) {
+        val center = tileBounds[source]?.center?.plus(dragDelta)
+        if (center != null) {
+            val ordered = appOrder.toMutableList().ifEmpty { apps.map { it.packageName }.toMutableList() }
+            val target = tileBounds.entries.filter { it.key != source }.minByOrNull { (it.value.center - center).getDistance() }?.key
+            val from = ordered.indexOf(source); val to = target?.let { ordered.indexOf(it) } ?: -1
+            if (from >= 0 && to >= 0) { val item = ordered.removeAt(from); ordered.add(to.coerceIn(0, ordered.size), item); saveOrder(ordered) }
+        }
+        draggingPackage = null; dragDelta = Offset.Zero
+    }
+    fun launchSplit(app: LaunchableApp) {
+        val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        try { context.startActivity(intent, ActivityOptions.makeBasic().toBundle()) }
+        catch (_: Exception) { Toast.makeText(context, "系统未允许此应用进入分屏，请使用系统分屏手势", Toast.LENGTH_LONG).show() }
     }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFEF5350)) else lightColorScheme(primary = SmartisanRed)) {
@@ -242,12 +271,12 @@ private fun SmartisanLauncher() {
                             ) {
                                 items(pageApps, key = { it.packageName + "/" + it.className }) { app ->
                                     AppTile(
-                                        app = app,
-                                        dark = dark,
-                                        pinned = pinned.contains(app.packageName),
-                                        primaryText = primaryText,
-                                        onLaunch = { launch(app) },
-                                        onTogglePin = { togglePin(app) }
+                                        app = app, dark = dark, pinned = pinned.contains(app.packageName), primaryText = primaryText,
+                                        onLaunch = { launch(app) }, onTogglePin = { togglePin(app) },
+                                        onPosition = { tileBounds[app.packageName] = it },
+                                        onDragStart = { draggingPackage = app.packageName; dragDelta = Offset.Zero },
+                                        onDrag = { dragDelta += it }, onDragEnd = { finishDrag(app.packageName) },
+                                        onSplit = { launchSplit(app) }
                                     )
                                 }
                             }
@@ -300,32 +329,33 @@ private fun SmartisanLauncher() {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppTile(
-    app: LaunchableApp,
-    dark: Boolean,
-    pinned: Boolean,
-    primaryText: Color,
-    onLaunch: () -> Unit,
-    onTogglePin: () -> Unit
+    app: LaunchableApp, dark: Boolean, pinned: Boolean, primaryText: Color,
+    onLaunch: () -> Unit, onTogglePin: () -> Unit,
+    onPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
+    onDragStart: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: () -> Unit, onSplit: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = onLaunch, onLongClick = { menu = true })
-            .padding(vertical = 7.dp),
+            .onGloballyPositioned { onPosition(it.boundsInRoot()) }
+            .pointerInput(app.packageName) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { onDragStart() }, onDragEnd = onDragEnd, onDragCancel = onDragEnd,
+                    onDrag = { change, amount -> change.consume(); onDrag(amount) }
+                )
+            }
+            .clickable(onClick = onLaunch).padding(vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
             AppIcon(app, dark)
-            if (pinned) {
-                Box(Modifier.padding(2.dp).size(8.dp).clip(RoundedCornerShape(50)).background(SmartisanRed))
-            }
+            if (pinned) Box(Modifier.padding(2.dp).size(8.dp).clip(RoundedCornerShape(50.dp)).background(SmartisanRed))
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(if (pinned) "从 Dock 取消固定" else "固定到 Dock") },
-                    onClick = { onTogglePin(); menu = false }
-                )
+                DropdownMenuItem(text = { Text(if (pinned) "从 Dock 取消固定" else "固定到 Dock") }, onClick = { onTogglePin(); menu = false })
+                DropdownMenuItem(text = { Text("尝试分屏打开") }, onClick = { onSplit(); menu = false })
                 DropdownMenuItem(text = { Text("打开应用") }, onClick = { onLaunch(); menu = false })
             }
+            Text("⋯", color = primaryText, modifier = Modifier.align(Alignment.BottomEnd).clickable { menu = true }.padding(2.dp))
         }
         Spacer(Modifier.height(7.dp))
         Text(app.label, color = primaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
