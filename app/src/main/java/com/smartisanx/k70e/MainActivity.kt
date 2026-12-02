@@ -137,8 +137,11 @@ private fun SmartisanLauncher(initialText: String = "") {
     fun scheduleCapsuleReminder(item: String, triggerAt: Long) {
         val alarm = context.getSystemService(AlarmManager::class.java)
         val requestCode = (item + triggerAt).hashCode()
-        val intent = Intent(context, ReminderReceiver::class.java).putExtra("reminder_text", item)
+        val intent = Intent(context, ReminderReceiver::class.java).putExtra("reminder_text", item).putExtra("reminder_request_code", requestCode)
         val pending = PendingIntent.getBroadcast(context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val schedules = prefs.getStringSet("reminderSchedules", emptySet()).orEmpty().toMutableSet()
+        schedules.add("$triggerAt\\u001f$requestCode\\u001f$item")
+        prefs.edit().putStringSet("reminderSchedules", schedules).apply()
         alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
         Toast.makeText(context, "提醒已设置（系统可能会延后非精确定时提醒）", Toast.LENGTH_LONG).show()
     }
