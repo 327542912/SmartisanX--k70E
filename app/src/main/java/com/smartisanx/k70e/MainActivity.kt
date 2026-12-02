@@ -77,6 +77,8 @@ private fun SmartisanLauncher(initialText: String = "") {
     var appOrder by remember { mutableStateOf(prefs.getString("appOrder", "").orEmpty().split("|").filter { it.isNotBlank() }) }
     var folderGroups by remember { mutableStateOf(prefs.getString("folders", "").orEmpty().split(";").filter { it.contains(":") }.associate { row -> val p = row.split(":", limit = 2); p[0] to p[1].split(",").filter { it.isNotBlank() } }) }
     var openedFolder by remember { mutableStateOf<String?>(null) }
+    var folderNameDraft by remember { mutableStateOf("") }
+    var folderNames by remember { mutableStateOf(prefs.getString("folderNames", "").orEmpty().split(";").filter { it.contains(":") }.associate { val p = it.split(":", limit = 2); p[0] to p[1] }) }
     var draggingPackage by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     val tileBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
@@ -104,6 +106,7 @@ private fun SmartisanLauncher(initialText: String = "") {
     fun launch(app: LaunchableApp) { context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) } }
     fun saveOrder(value: List<String>) { appOrder = value; prefs.edit().putString("appOrder", value.joinToString("|")).apply() }
     fun saveFolders(value: Map<String, List<String>>) { folderGroups = value; prefs.edit().putString("folders", value.entries.joinToString(";") { it.key + ":" + it.value.joinToString(",") }).apply() }
+    fun saveFolderNames(value: Map<String, String>) { folderNames = value; prefs.edit().putString("folderNames", value.entries.joinToString(";") { it.key + ":" + it.value.replace(";", " ").replace(":", " ") }).apply() }
     fun launchSplit(app: LaunchableApp) {
         val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
@@ -294,7 +297,7 @@ private fun SmartisanLauncher(initialText: String = "") {
                             ) {
                                 items(pageApps, key = { it.packageName + "/" + it.className }) { app ->
                                     val folder = folderGroups[app.packageName]
-                                    if (folder != null) FolderTile(count = folder.size, dark = dark, primaryText = primaryText, onOpen = { openedFolder = app.packageName }) else AppTile(
+                                    if (folder != null) FolderTile(count = folder.size, name = folderNames[app.packageName] ?: "文件夹", dark = dark, primaryText = primaryText, onOpen = { folderNameDraft = folderNames[app.packageName] ?: "文件夹"; openedFolder = app.packageName }) else AppTile(
                                         app = app, dark = dark, pinned = pinned.contains(app.packageName), primaryText = primaryText,
                                         onLaunch = { launch(app) }, onTogglePin = { togglePin(app) },
                                         onPosition = { tileBounds[app.packageName] = it },
@@ -350,9 +353,9 @@ private fun SmartisanLauncher(initialText: String = "") {
                 val members = folderGroups[folderId].orEmpty().mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
                 AlertDialog(
                     onDismissRequest = { openedFolder = null },
-                    title = { Text("文件夹") },
+                    title = { OutlinedTextField(value = folderNameDraft, onValueChange = { folderNameDraft = it }, singleLine = true, label = { Text("文件夹名称") }) },
                     text = { Column { members.forEach { member -> TextButton(onClick = { openedFolder = null; launch(member) }) { Text(member.label) } } } },
-                    confirmButton = { TextButton(onClick = { saveFolders(folderGroups - folderId); openedFolder = null }) { Text("解散文件夹") } },
+                    confirmButton = { Row { TextButton(onClick = { saveFolderNames(folderNames + (folderId to folderNameDraft.trim().ifBlank { "文件夹" })); openedFolder = null }) { Text("保存名称") }; TextButton(onClick = { saveFolders(folderGroups - folderId); saveFolderNames(folderNames - folderId); openedFolder = null }) { Text("解散") } } },
                     dismissButton = { TextButton(onClick = { openedFolder = null }) { Text("关闭") } }
                 )
             }
@@ -361,14 +364,14 @@ private fun SmartisanLauncher(initialText: String = "") {
 }
 
 @Composable
-private fun FolderTile(count: Int, dark: Boolean, primaryText: Color, onOpen: () -> Unit) {
+private fun FolderTile(count: Int, name: String, dark: Boolean, primaryText: Color, onOpen: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(RoundedCornerShape(15.dp)).background(if (dark) Color(0xFF393633) else Color.White), contentAlignment = Alignment.Center) {
             Text("▦", color = SmartisanRed, fontSize = 30.sp)
             Text(count.toString(), color = primaryText, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp))
         }
         Spacer(Modifier.height(7.dp))
-        Text("文件夹", color = primaryText, fontSize = 12.sp)
+        Text(name, color = primaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
