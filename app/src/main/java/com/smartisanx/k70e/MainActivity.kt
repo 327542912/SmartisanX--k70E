@@ -1,5 +1,6 @@
 package com.smartisanx.k70e
 
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -55,6 +56,11 @@ private fun SmartisanLauncher() {
     val prefs = remember { context.getSharedPreferences("smartisanx", 0) }
     var query by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var activeTool by remember { mutableStateOf("") }
+    var bigBangText by remember { mutableStateOf("") }
+    var capsuleDraft by remember { mutableStateOf("") }
+    var capsuleItems by remember { mutableStateOf(prefs.getString("capsules", "").orEmpty().split("\u001F").filter { it.isNotBlank() }) }
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
     var columns by remember { mutableIntStateOf(prefs.getInt("columns", 4).coerceIn(3, 5)) }
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -93,13 +99,69 @@ private fun SmartisanLauncher() {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("SMARTISAN", color = SmartisanRed, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                        Text(if (showSettings) "偏好设置" else "桌面", color = primaryText, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        Text(if (showSettings) "偏好设置" else if (activeTool == "bigbang") "大爆炸" else if (activeTool == "capsule") "闪念胶囊" else "桌面", color = primaryText, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     }
-                    IconButton(onClick = { refreshKey++ }) { Icon(Icons.Default.Refresh, "刷新应用", tint = primaryText) }
+                    IconButton(onClick = { activeTool = ""; showSettings = false; refreshKey++ }) { Icon(Icons.Default.Refresh, "刷新应用", tint = primaryText) }
                     IconButton(onClick = { showSettings = !showSettings }) { Icon(Icons.Default.Settings, "设置", tint = primaryText) }
                 }
 
-                if (showSettings) {
+                if (activeTool == "bigbang") {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("把一段文字拆开，逐条提取重点，方便复制和分享。", color = secondaryText, fontSize = 14.sp)
+                        OutlinedTextField(value = bigBangText, onValueChange = { bigBangText = it }, modifier = Modifier.fillMaxWidth().weight(1f), label = { Text("粘贴或输入要处理的文字") }, placeholder = { Text("支持按标点和换行拆分") })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { bigBangText = it } }, modifier = Modifier.weight(1f)) { Text("读取剪贴板") }
+                            Button(onClick = { bigBangText = "" }, modifier = Modifier.weight(1f)) { Text("清空") }
+                        }
+                        val pieces = bigBangText.split(Regex("[，。！？；、\\n,.!?;]+")).map { it.trim() }.filter { it.isNotBlank() }
+                        Text("拆解结果 · ${pieces.size} 条", color = primaryText, fontWeight = FontWeight.Bold)
+                        androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(pieces) { piece ->
+                                Card(colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth()) {
+                                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(piece, color = primaryText, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("SmartisanX", piece)) }) { Text("复制") }
+                                    }
+                                }
+                            }
+                        }
+                        Button(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pieces.joinToString("\n"))
+                            context.startActivity(Intent.createChooser(send, "分享拆解结果"))
+                        }, enabled = pieces.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("分享全部结果") }
+                    }
+                } else if (activeTool == "capsule") {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("随手记下灵感、待办和提醒事项。内容保存在本机。", color = secondaryText, fontSize = 14.sp)
+                        OutlinedTextField(value = capsuleDraft, onValueChange = { capsuleDraft = it }, modifier = Modifier.fillMaxWidth(), label = { Text("此刻想到什么？") }, placeholder = { Text("写下一个念头或待办…") })
+                        Button(onClick = {
+                            val item = capsuleDraft.trim()
+                            if (item.isNotEmpty()) {
+                                capsuleItems = listOf(item) + capsuleItems
+                                prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
+                                capsuleDraft = ""
+                            }
+                        }, enabled = capsuleDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("收进胶囊") }
+                        Text("我的胶囊 · ${capsuleItems.size}", color = primaryText, fontWeight = FontWeight.Bold)
+                        if (capsuleItems.isEmpty()) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("还没有记录，先收下一条灵感吧。", color = secondaryText) }
+                        } else {
+                            androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(capsuleItems) { item ->
+                                    Card(colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth()) {
+                                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(item, color = primaryText, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = {
+                                                capsuleItems = capsuleItems - item
+                                                prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
+                                            }) { Text("删除") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (showSettings) {
                     Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text("桌面外观", color = primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -129,6 +191,10 @@ private fun SmartisanLauncher() {
                         }
                     }
                 } else {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { activeTool = "bigbang" }, modifier = Modifier.weight(1f)) { Text("✳ 大爆炸") }
+                        OutlinedButton(onClick = { activeTool = "capsule" }, modifier = Modifier.weight(1f)) { Text("● 闪念胶囊") }
+                    }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(panel).padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
