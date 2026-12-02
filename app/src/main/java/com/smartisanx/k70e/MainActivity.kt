@@ -103,6 +103,12 @@ private fun SmartisanLauncher() {
     fun launch(app: LaunchableApp) { context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) } }
     fun saveOrder(value: List<String>) { appOrder = value; prefs.edit().putString("appOrder", value.joinToString("|")).apply() }
     fun saveFolders(value: Map<String, List<String>>) { folderGroups = value; prefs.edit().putString("folders", value.entries.joinToString(";") { it.key + ":" + it.value.joinToString(",") }).apply() }
+    fun launchSplit(app: LaunchableApp) {
+        val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        try { context.startActivity(intent, ActivityOptions.makeBasic().toBundle()) }
+        catch (_: Exception) { Toast.makeText(context, "系统未允许此应用进入分屏，请使用系统分屏手势", Toast.LENGTH_LONG).show() }
+    }
     fun finishDrag(source: String) {
         val center = tileBounds[source]?.center?.plus(dragDelta)
         if (center != null) {
@@ -130,12 +136,6 @@ private fun SmartisanLauncher() {
             }
         }
         draggingPackage = null; dragDelta = Offset.Zero
-    }
-    fun launchSplit(app: LaunchableApp) {
-        val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-        try { context.startActivity(intent, ActivityOptions.makeBasic().toBundle()) }
-        catch (_: Exception) { Toast.makeText(context, "系统未允许此应用进入分屏，请使用系统分屏手势", Toast.LENGTH_LONG).show() }
     }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFEF5350)) else lightColorScheme(primary = SmartisanRed)) {
