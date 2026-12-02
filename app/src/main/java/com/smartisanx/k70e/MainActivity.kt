@@ -3,6 +3,7 @@ package com.smartisanx.k70e
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.ui.draw.clip
 
@@ -148,11 +150,24 @@ private fun SmartisanLauncher() {
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp))
+                                        modifier = Modifier.size(58.dp).clip(RoundedCornerShape(16.dp))
                                             .background(if (dark) Color(0xFF383838) else Color.White),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(app.label.take(1).uppercase(), color = SmartisanRed, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                                        AndroidView(
+                                            factory = { viewContext ->
+                                                ImageView(viewContext).apply {
+                                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                                    setPadding(5, 5, 5, 5)
+                                                }
+                                            },
+                                            update = { imageView ->
+                                                imageView.setImageDrawable(
+                                                    context.packageManager.getApplicationIcon(app.packageName)
+                                                )
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
                                     }
                                     Spacer(Modifier.height(7.dp))
                                     Text(app.label, color = primaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
