@@ -54,19 +54,20 @@ data class LaunchableApp(val label: String, val packageName: String, val classNa
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SmartisanLauncher() }
+        val selectedText = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+        setContent { SmartisanLauncher(selectedText) }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SmartisanLauncher() {
+private fun SmartisanLauncher(initialText: String = "") {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("smartisanx", 0) }
     var query by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
-    var activeTool by remember { mutableStateOf("") }
-    var bigBangText by remember { mutableStateOf("") }
+    var activeTool by remember { mutableStateOf(if (initialText.isNotBlank()) "bigbang" else "") }
+    var bigBangText by remember { mutableStateOf(initialText) }
     var capsuleDraft by remember { mutableStateOf("") }
     var capsuleItems by remember { mutableStateOf(prefs.getString("capsules", "").orEmpty().split("\u001F").filter { it.isNotBlank() }) }
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
