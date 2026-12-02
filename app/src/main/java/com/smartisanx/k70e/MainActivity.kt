@@ -1,11 +1,18 @@
 package com.smartisanx.k70e
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.ActivityOptions
 import android.widget.Toast
 import android.os.Bundle
+import android.os.Build
+import java.util.Calendar
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -56,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val selectedText = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2001) }
         setContent { SmartisanLauncher(selectedText) }
     }
 }
@@ -107,6 +115,19 @@ private fun SmartisanLauncher(initialText: String = "") {
         prefs.edit().putStringSet("dock", pinned).apply()
     }
     fun launch(app: LaunchableApp) { context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) } }
+    fun storeCapsule(item: String) {
+        capsuleItems = listOf(capsuleCategory + "\u001e" + item) + capsuleItems
+        prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
+        capsuleDraft = ""
+    }
+    fun scheduleCapsuleReminder(item: String, triggerAt: Long) {
+        val alarm = context.getSystemService(AlarmManager::class.java)
+        val requestCode = (item + triggerAt).hashCode()
+        val intent = Intent(context, ReminderReceiver::class.java).putExtra("reminder_text", item)
+        val pending = PendingIntent.getBroadcast(context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+        Toast.makeText(context, "提醒已设置（系统可能会延后非精确定时提醒）", Toast.LENGTH_LONG).show()
+    }
     fun saveOrder(value: List<String>) { appOrder = value; prefs.edit().putString("appOrder", value.joinToString("|")).apply() }
     fun saveFolders(value: Map<String, List<String>>) { folderGroups = value; prefs.edit().putString("folders", value.entries.joinToString(";") { it.key + ":" + it.value.joinToString(",") }).apply() }
     fun saveFolderNames(value: Map<String, String>) { folderNames = value; prefs.edit().putString("folderNames", value.entries.joinToString(";") { it.key + ":" + it.value.replace(";", " ").replace(":", " ") }).apply() }
@@ -197,11 +218,18 @@ private fun SmartisanLauncher(initialText: String = "") {
                         Button(onClick = {
                             val item = capsuleDraft.trim()
                             if (item.isNotEmpty()) {
-                                capsuleItems = listOf(capsuleCategory + "\u001e" + item) + capsuleItems
-                                prefs.edit().putString("capsules", capsuleItems.joinToString("\u001F")).apply()
-                                capsuleDraft = ""
+                                if (capsuleCategory == "提醒") {
+                                    val now = Calendar.getInstance()
+                                    DatePickerDialog(context, { _, year, month, day ->
+                                        TimePickerDialog(context, { _, hour, minute ->
+                                            val whenToRemind = Calendar.getInstance().apply { set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }
+                                            if (whenToRemind.timeInMillis <= System.currentTimeMillis()) Toast.makeText(context, "请选择未来的时间", Toast.LENGTH_SHORT).show()
+                                            else { storeCapsule(item); scheduleCapsuleReminder(item, whenToRemind.timeInMillis) }
+                                        }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true).show()
+                                    }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).apply { datePicker.minDate = System.currentTimeMillis() }.show()
+                                } else storeCapsule(item)
                             }
-                        }, enabled = capsuleDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("收进胶囊") }
+                        }, enabled = capsuleDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (capsuleCategory == "提醒") "设置提醒并收进胶囊" else "收进胶囊") }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("我的胶囊 · ${capsuleItems.size}", color = primaryText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             listOf("全部", "灵感", "待办", "提醒").forEach { category -> TextButton(onClick = { capsuleFilter = category }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text(category, color = if (capsuleFilter == category) SmartisanRed else secondaryText, fontSize = 11.sp) } }
