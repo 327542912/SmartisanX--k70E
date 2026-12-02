@@ -106,6 +106,15 @@ private fun SmartisanLauncher() {
     fun finishDrag(source: String) {
         val center = tileBounds[source]?.center?.plus(dragDelta)
         if (center != null) {
+            val leftEdge = tileBounds.values.minOfOrNull { it.left } ?: 0f
+            val rightEdge = tileBounds.values.maxOfOrNull { it.right } ?: Float.MAX_VALUE
+            val draggedOutward = center.x < leftEdge - 48f || center.x > rightEdge + 48f
+            if (draggedOutward) {
+                apps.firstOrNull { it.packageName == source }?.let { launchSplit(it) }
+                draggingPackage = null
+                dragDelta = Offset.Zero
+                return
+            }
             val target = tileBounds.entries.firstOrNull { it.key != source && it.value.contains(center) }?.key
             if (target != null) {
                 val sf = folderGroups.entries.firstOrNull { source in it.value }?.key
