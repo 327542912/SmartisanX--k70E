@@ -75,6 +75,8 @@ private fun SmartisanLauncher() {
     var columns by remember { mutableIntStateOf(prefs.getInt("columns", 4).coerceIn(3, 5)) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var appOrder by remember { mutableStateOf(prefs.getString("appOrder", "").orEmpty().split("|").filter { it.isNotBlank() }) }
+    var folderGroups by remember { mutableStateOf(prefs.getString("folders", "").orEmpty().split(";").filter { it.contains(":") }.associate { row -> val p = row.split(":", limit = 2); p[0] to p[1].split(",").filter { it.isNotBlank() } }) }
+    var openedFolder by remember { mutableStateOf<String?>(null) }
     var draggingPackage by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     val tileBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
@@ -101,13 +103,23 @@ private fun SmartisanLauncher() {
     }
     fun launch(app: LaunchableApp) { context.packageManager.getLaunchIntentForPackage(app.packageName)?.let { context.startActivity(it) } }
     fun saveOrder(value: List<String>) { appOrder = value; prefs.edit().putString("appOrder", value.joinToString("|")).apply() }
+    fun saveFolders(value: Map<String, List<String>>) { folderGroups = value; prefs.edit().putString("folders", value.entries.joinToString(";") { it.key + ":" + it.value.joinToString(",") }).apply() }
     fun finishDrag(source: String) {
         val center = tileBounds[source]?.center?.plus(dragDelta)
         if (center != null) {
+            val target = tileBounds.entries.firstOrNull { it.key != source && it.value.contains(center) }?.key
+            if (target != null) {
+                val sf = folderGroups.entries.firstOrNull { source in it.value }?.key
+                val tf = folderGroups.entries.firstOrNull { target in it.value }?.key
+                val members = (folderGroups[sf ?: source].orEmpty() + source + folderGroups[tf ?: target].orEmpty() + target).distinct()
+                saveFolders(folderGroups - listOfNotNull(sf, tf).toSet() + (members.first() to members))
+                Toast.makeText(context, "文件夹已创建", Toast.LENGTH_SHORT).show()
+            } else {
             val ordered = appOrder.toMutableList().ifEmpty { apps.map { it.packageName }.toMutableList() }
             val target = tileBounds.entries.filter { it.key != source }.minByOrNull { (it.value.center - center).getDistance() }?.key
             val from = ordered.indexOf(source); val to = target?.let { ordered.indexOf(it) } ?: -1
             if (from >= 0 && to >= 0) { val item = ordered.removeAt(from); ordered.add(to.coerceIn(0, ordered.size), item); saveOrder(ordered) }
+            }
         }
         draggingPackage = null; dragDelta = Offset.Zero
     }
@@ -261,7 +273,9 @@ private fun SmartisanLauncher() {
                             beyondViewportPageCount = 1,
                             key = { it }
                         ) { page ->
-                            val pageApps = filtered.drop(page * PAGE_SIZE).take(PAGE_SIZE)
+                            val rawPageApps = filtered.drop(page * PAGE_SIZE).take(PAGE_SIZE)
+                            val hiddenFolderMembers = folderGroups.values.flatten().toSet() - folderGroups.keys
+                            val pageApps = rawPageApps.filter { it.packageName !in hiddenFolderMembers }
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(columns),
                                 modifier = Modifier.fillMaxSize(),
@@ -270,7 +284,8 @@ private fun SmartisanLauncher() {
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(pageApps, key = { it.packageName + "/" + it.className }) { app ->
-                                    AppTile(
+                                    val folder = folderGroups[app.packageName]
+                                    if (folder != null) FolderTile(count = folder.size, dark = dark, primaryText = primaryText, onOpen = { openedFolder = app.packageName }) else AppTile(
                                         app = app, dark = dark, pinned = pinned.contains(app.packageName), primaryText = primaryText,
                                         onLaunch = { launch(app) }, onTogglePin = { togglePin(app) },
                                         onPosition = { tileBounds[app.packageName] = it },
@@ -322,7 +337,29 @@ private fun SmartisanLauncher() {
                     }
                 }
             }
+            openedFolder?.let { folderId ->
+                val members = folderGroups[folderId].orEmpty().mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+                AlertDialog(
+                    onDismissRequest = { openedFolder = null },
+                    title = { Text("文件夹") },
+                    text = { Column { members.forEach { member -> TextButton(onClick = { openedFolder = null; launch(member) }) { Text(member.label) } } } },
+                    confirmButton = { TextButton(onClick = { saveFolders(folderGroups - folderId); openedFolder = null }) { Text("解散文件夹") } },
+                    dismissButton = { TextButton(onClick = { openedFolder = null }) { Text("关闭") } }
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun FolderTile(count: Int, dark: Boolean, primaryText: Color, onOpen: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(15.dp)).background(if (dark) Color(0xFF393633) else Color.White), contentAlignment = Alignment.Center) {
+            Text("▦", color = SmartisanRed, fontSize = 30.sp)
+            Text(count.toString(), color = primaryText, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        }
+        Spacer(Modifier.height(7.dp))
+        Text("文件夹", color = primaryText, fontSize = 12.sp)
     }
 }
 
